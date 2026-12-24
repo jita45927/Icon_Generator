@@ -79,7 +79,14 @@ class IconGenerator:
     """图像处理类:负责裁剪、缩放、ICO 生成等核心算法"""
 
     # Windows 标准图标尺寸列表(从小到大)
-    SIZES = [(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+    # 覆盖 Win10/Win11 各视图与 DPI 缩放:16/20/24 小图标,32/40/48 任务栏与桌面,
+    # 64/96/128 大图标与高 DPI,256 超大图标与应用切换器
+    SIZES = [
+        (16, 16), (20, 20), (24, 24),
+        (32, 32), (40, 40), (48, 48),
+        (64, 64), (96, 96), (128, 128),
+        (256, 256)
+    ]
 
     # 圆角半径占图片边长的比例(用于"添加圆角Alpha")
     CORNER_RADIUS_RATIO = 0.2
@@ -265,16 +272,13 @@ class IconGenerator:
         """
         根据裁剪后的正方形图片生成多尺寸列表
           - 使用 LANCZOS 重采样保证小尺寸图标清晰度
-          - 若原图裁剪后边长 < 目标尺寸,跳过该尺寸
+          - 原图小于目标尺寸时仍生成该档位(上采样)
+            缺失档位会导致系统自行拉伸,桌面大图标/高 DPI 下反而更模糊
         返回:
           list[PIL.Image] 各尺寸的图像列表
         """
         result = []
-        cropped_dim = min(img_cropped.size)
         for size in self.SIZES:
-            # 跳过原图小于目标尺寸的
-            if cropped_dim < size[0]:
-                continue
             resized = img_cropped.resize(size, LANCZOS)
             result.append(resized)
         return result
@@ -347,10 +351,6 @@ class IconGenerator:
         # 1. 生成多尺寸列表
         icon_images = self.generate_icon_sizes(img)
 
-        # 兜底:若所有尺寸都被跳过(理论上不会,因为最小 16x16),使用原图
-        if not icon_images:
-            icon_images = [img]
-
         # 按尺寸降序排列,便于系统优先取大尺寸
         icon_images.sort(key=lambda im: im.size[0], reverse=True)
 
@@ -400,11 +400,11 @@ class IconGenerator:
     @staticmethod
     def check_small_image(img):
         """
-        检测极小图片:若原图小于 16x16 返回 True
-        用于提示用户分辨率过低(但不阻止载入)
+        检测图片分辨率不足:较短边小于 256 返回 True
+        用于提示用户分辨率过低(但不阻止载入,仍会生成全部尺寸档位)
         """
         w, h = img.size
-        return w < 16 or h < 16
+        return min(w, h) < 256
 
 
 # ============================================================================
@@ -791,11 +791,14 @@ class IconGeneratorApp(BaseWindow):
             self._clear_pending_region()
             self._exit_pick_mode()
 
-            # 极小图片提示(弹出警告,但不阻止载入)
+            # 小图提示(弹出警告,但不阻止载入)
             if self.generator.check_small_image(img):
                 messagebox.showwarning(
-                    "分辨率过低",
-                    "图片分辨率过低,建议至少 256x256"
+                    "分辨率不足",
+                    f"当前图片尺寸 {img.size[0]}x{img.size[1]},"
+                    "小于推荐的 256x256。\n"
+                    "生成的 256x256 图层将由插值放大得到,"
+                    "在桌面大图标、高 DPI 屏幕上可能偏模糊。"
                 )
 
             # 更新原图与效果预览
