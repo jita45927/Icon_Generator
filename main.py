@@ -626,66 +626,67 @@ class IconGeneratorApp(BaseWindow):
         self.effect_canvas.bind("<Button-1>", self.on_effect_click)
 
     def _build_action_area(self):
-        """构建操作区:第一行编辑按钮,第二行透明区域与生成 ICO,第三行确认操作"""
+        """构建操作区:六个主按钮按 4 列等宽栅格排列"""
         self.action_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.action_frame.pack(fill="x", padx=20, pady=(0, 10))
+        # 左右留 16px,配合按钮自身 4px 内边距,使按钮外沿与预览区(20px)对齐
+        self.action_frame.pack(fill="x", padx=16, pady=(0, 10))
 
-        # ---------- 第一行:选择/裁剪/圆角相关操作 ----------
-        edit_frame = ctk.CTkFrame(self.action_frame, fg_color="transparent")
-        edit_frame.pack(fill="x", pady=(0, 8))
+        # ---------- 按钮栅格:4 个等宽列 ----------
+        # 第一行 4 个按钮各占 1 列;第二行 2 个按钮各跨 2 列,
+        # 即宽度是第一行按钮的 2 倍,整行撑满且分隔线正好落在正中
+        self.btn_grid = ctk.CTkFrame(self.action_frame, fg_color="transparent")
+        self.btn_grid.pack(fill="x", pady=(0, 8))
+        for col in range(4):
+            self.btn_grid.grid_columnconfigure(col, weight=1, uniform="action_btn")
 
         # "选择图片" 按钮
         self.select_btn = ctk.CTkButton(
-            edit_frame, text="选择图片",
+            self.btn_grid, text="选择图片",
             font=ctk.CTkFont(size=15, weight="bold"),
             height=40, command=self.on_select_image
         )
-        self.select_btn.pack(side="left", expand=True, fill="x", padx=(0, 8))
+        self.select_btn.grid(row=0, column=0, sticky="ew", padx=4, pady=(0, 8))
 
         # "重置裁剪" 按钮
         self.reset_crop_btn = ctk.CTkButton(
-            edit_frame, text="重置裁剪",
+            self.btn_grid, text="重置裁剪",
             font=ctk.CTkFont(size=15, weight="bold"),
             height=40, command=self.on_reset_crop,
             fg_color="#6C757D", hover_color="#5A6268"
         )
-        self.reset_crop_btn.pack(side="left", expand=True, fill="x", padx=(0, 8))
+        self.reset_crop_btn.grid(row=0, column=1, sticky="ew", padx=4, pady=(0, 8))
 
         # "应用裁剪" 按钮:把裁剪区域写回图片,不生成 ICO
         self.apply_crop_btn = ctk.CTkButton(
-            edit_frame, text="应用裁剪",
+            self.btn_grid, text="应用裁剪",
             font=ctk.CTkFont(size=15, weight="bold"),
             height=40, command=self.on_apply_crop
         )
-        self.apply_crop_btn.pack(side="left", expand=True, fill="x", padx=(0, 8))
+        self.apply_crop_btn.grid(row=0, column=2, sticky="ew", padx=4, pady=(0, 8))
 
         # "添加圆角Alpha" 按钮:先应用裁剪,再叠加圆角透明通道
         self.rounded_alpha_btn = ctk.CTkButton(
-            edit_frame, text="添加圆角Alpha",
+            self.btn_grid, text="添加圆角Alpha",
             font=ctk.CTkFont(size=15, weight="bold"),
             height=40, command=self.on_apply_rounded_alpha
         )
-        self.rounded_alpha_btn.pack(side="left", expand=True, fill="x", padx=(8, 0))
-
-        # ---------- 第二行:选择透明区域 + 生成 ICO 文件 ----------
-        row2 = ctk.CTkFrame(self.action_frame, fg_color="transparent")
-        row2.pack(fill="x", pady=(0, 8))
+        self.rounded_alpha_btn.grid(row=0, column=3, sticky="ew", padx=4, pady=(0, 8))
 
         # "选择透明区域" 按钮:进入吸管模式,点击区域后扩散填充 Alpha
         self.pick_btn = ctk.CTkButton(
-            row2, text="选择透明区域",
+            self.btn_grid, text="选择透明区域",
             font=ctk.CTkFont(size=15, weight="bold"),
             height=40, command=self.on_pick_transparent
         )
-        self.pick_btn.pack(side="left", expand=True, fill="x", padx=(0, 8))
+        self.pick_btn.grid(row=1, column=0, columnspan=2, sticky="ew", padx=4)
 
         # "生成 ICO 文件" 按钮
         self.generate_btn = ctk.CTkButton(
-            row2, text="生成 ICO 文件",
+            self.btn_grid, text="生成 ICO 文件",
             font=ctk.CTkFont(size=15, weight="bold"),
             height=40, command=self.on_generate_ico
         )
-        self.generate_btn.pack(side="left", expand=True, fill="x", padx=(8, 0))
+        self.generate_btn.grid(row=1, column=2, columnspan=2, sticky="ew", padx=4)
 
         # ---------- 颜色容差滑块(吸管模式下显示) ----------
         self.tolerance_frame = ctk.CTkFrame(self.action_frame, fg_color="transparent")
@@ -1253,7 +1254,7 @@ class IconGeneratorApp(BaseWindow):
 
         self._clear_pending_region()
         self.pick_mode = True
-        self.tolerance_frame.pack(fill="x", pady=(0, 8))
+        self.tolerance_frame.pack(fill="x", padx=(4, 0), pady=(0, 8))
         self.effect_canvas.configure(cursor="crosshair")
         self._update_effect_preview()
         self.set_status(
@@ -1309,7 +1310,7 @@ class IconGeneratorApp(BaseWindow):
             self.pending_region_mask = region
 
         self.pending_region_offset = self._current_crop_offset()
-        self.confirm_frame.pack(fill="x")
+        self.confirm_frame.pack(fill="x", padx=(4, 0))
         self._update_effect_preview()
         self.set_status(
             f"已选 {len(self.pending_seeds)} 处区域(可继续点击加选),点击「确定应用」使其透明",

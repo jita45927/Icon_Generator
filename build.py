@@ -51,8 +51,8 @@ def bump(version):
     raise SystemExit(f"无法识别的版本号格式:{version}")
 
 
-def build():
-    """调用 PyInstaller 打包为单文件无控制台 EXE"""
+def build(version):
+    """调用 PyInstaller 打包,并把产物重命名为带版本号的文件名"""
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--onefile", "--windowed",
@@ -60,6 +60,12 @@ def build():
         str(ROOT / "main.py"),
     ]
     subprocess.run(cmd, cwd=ROOT, check=True)
+
+    # PyInstaller 固定输出 IconGenerator.exe,构建后按版本号重命名
+    built = ROOT / "dist" / f"{APP_NAME}.exe"
+    target = ROOT / "dist" / f"{APP_NAME}-v{version}.exe"
+    built.replace(target)
+    return target
 
 
 def main():
@@ -71,8 +77,8 @@ def main():
         write_version(version)
         print(f"版本号已更新为 v{version}")
 
-    build()
-    print(f"打包完成:dist/{APP_NAME}.exe")
+    exe = build(version)
+    print(f"打包完成:{exe}")
 
 
 if __name__ == "__main__":

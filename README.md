@@ -74,7 +74,7 @@ pip install pyinstaller
 python build.py
 ```
 
-打包结果位于 `dist/IconGenerator.exe`。
+打包结果位于 `dist/IconGenerator-v<版本号>.exe`，文件名自动带上本次构建的版本号（例如 `IconGenerator-v1.0.0-dev.2.exe`），便于区分不同版本。
 
 版本号统一记录在 `version.py`，格式为 `X.Y.Z-dev.N`。每次执行 `python build.py` 会先把构建号加一写回该文件，再开始打包，因此新 EXE 的标题栏版本号必定是最新的（例如窗口标题显示为 `图片 转 ICO 图标生成器 v1.0.0-dev.2`）。
 
