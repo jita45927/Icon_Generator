@@ -35,11 +35,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageTk
 # ============================================================================
 try:
     LANCZOS = Image.Resampling.LANCZOS
-    NEAREST = Image.Resampling.NEAREST
     FLIP_TOP_BOTTOM = Image.Transpose.FLIP_TOP_BOTTOM
 except AttributeError:
     LANCZOS = Image.LANCZOS
-    NEAREST = Image.NEAREST
     FLIP_TOP_BOTTOM = Image.FLIP_TOP_BOTTOM
 
 # ============================================================================
@@ -93,6 +91,11 @@ class IconGenerator:
 
     # "选择透明区域"的颜色容差(按最大通道差计算,0-255)
     ALPHA_PICK_TOLERANCE = 32
+    # 软边过渡带:以容差为中心的上下浮动比例,决定抗锯齿过渡的宽窄
+    #   t_lo = 容差 * LOW_RATIO, t_hi = 容差 * HIGH_RATIO
+    #   距离 <= t_lo 完全删除,距离 >= t_hi 完全保留,两者之间按距离线性过渡
+    ALPHA_PICK_SOFT_LOW_RATIO = 0.5
+    ALPHA_PICK_SOFT_HIGH_RATIO = 1.5
     # 透明区域蒙版计算的最大边长(像素),大图按此降采样后再连通填充
     ALPHA_PICK_MAX_SIDE = 512
 
@@ -193,15 +196,19 @@ class IconGenerator:
 
     def build_transparent_region(self, img, xy, tolerance=None):
         """
-        从种子点向外扩散,返回与种子颜色相近且连通的区域蒙版
+        从种子点向外扩散,返回与种子颜色相近且连通的软边蒙版
           - 与"全局同色替换"不同:只处理连通区域,遇到封闭边界即停止
           - 颜色相似度按 RGB 最大通道差判断
+          - 蒙版不是非 0 即 255,而是按颜色距离线性过渡:
+            距离 <= t_lo(完全同色)   -> 255,完全删除
+            距离 >= t_hi(明显异色)   -> 0,完全保留
+            t_lo ~ t_hi 之间         -> 中间灰度,形成抗锯齿过渡
         参数:
           img      : PIL Image
           xy       : 种子点坐标 (x, y)
           tolerance: 颜色容差(0-255),None 则使用默认值
         返回:
-          PIL.Image (L 模式,255 表示选中区域,0 表示未选中)
+          PIL.Image (L 模式,255 完全透明,0 完全保留,中间值为部分透明)
         """
         if tolerance is None:
             tolerance = self.ALPHA_PICK_TOLERANCE
@@ -232,26 +239,39 @@ class IconGenerator:
                 ImageChops.difference(chan, Image.new("L", rgb.size, value))
             )
 
-        # 阈值化为二值图:255 表示颜色与种子相近
-        similar = diff.point([255 if v <= tolerance else 0 for v in range(256)])
+        # 软边过渡带的上下界:容差为 0 时收敛为硬切,同时避免除零
+        t_hi = max(1.0, tolerance * self.ALPHA_PICK_SOFT_HIGH_RATIO)
+        t_lo = min(t_hi - 1.0, tolerance * self.ALPHA_PICK_SOFT_LOW_RATIO)
+        span = t_hi - t_lo
 
-        # 在二值图上做连通填充(阈值为 0,只扩散到相近像素),128 为临时标记色
-        ImageDraw.floodfill(similar, (x, y), 128, thresh=0)
+        # 1) 连通范围:按宽松阈值 t_hi 扩散,把整条抗锯齿过渡带包含进来
+        extent = diff.point([255 if v <= t_hi else 0 for v in range(256)])
+        ImageDraw.floodfill(extent, (x, y), 128, thresh=0)
+        extent = extent.point([255 if v == 128 else 0 for v in range(256)])
 
-        # 取出被标记的连通区域
-        region = similar.point([255 if v == 128 else 0 for v in range(256)])
+        # 2) 软蒙版:按颜色距离把覆盖率映射为灰度,距离越近越接近全透明
+        lut = []
+        for v in range(256):
+            coverage = (v - t_lo) / span
+            coverage = 0.0 if coverage < 0 else (1.0 if coverage > 1 else coverage)
+            lut.append(int(round(255 * (1.0 - coverage))))
+        region = diff.point(lut)
 
-        # 放回原图尺寸
+        # 3) 只保留连通区域内的过渡,避免误伤画面其他位置的同色部分
+        region = ImageChops.darker(region, extent)
+
+        # 放回原图尺寸:用 LANCZOS 保留灰度过渡,NEAREST 会把软边重新变成阶梯
         if region.size != (w, h):
-            region = region.resize((w, h), Image.NEAREST)
+            region = region.resize((w, h), LANCZOS)
         return region
 
     def apply_region_alpha(self, img, region_mask, offset=(0, 0)):
         """
-        把指定区域设为完全透明(Alpha 置 0),用于"选择透明区域"
+        按蒙版抠出透明区域,用于"选择透明区域"
+          - 蒙版为灰度时得到部分透明,边缘自然获得抗锯齿过渡
         参数:
           img        : PIL Image
-          region_mask: L 模式蒙版(255 表示透明区域)
+          region_mask: L 模式蒙版(255 完全透明,0 保持原样)
           offset     : 蒙版在 img 中的左上角偏移
         返回:
           PIL.Image (RGBA)
@@ -261,9 +281,9 @@ class IconGenerator:
         full_mask = Image.new("L", img.size, 0)
         full_mask.paste(region_mask, offset)
 
-        # 区域内的 Alpha 置 0,区域外保持原有 Alpha
-        alpha = Image.composite(
-            Image.new("L", img.size, 0), img.getchannel("A"), full_mask
+        # Alpha = 原 Alpha × (1 - 蒙版/255):255 处全透明,0 处保持,中间值部分透明
+        alpha = ImageChops.multiply(
+            img.getchannel("A"), ImageChops.invert(full_mask)
         )
         img.putalpha(alpha)
         return img
@@ -1140,7 +1160,7 @@ class IconGeneratorApp(BaseWindow):
 
         # 待确认的透明区域用洋红色半透明高亮显示
         if self.pending_region_mask is not None:
-            region = self.pending_region_mask.resize((size, size), NEAREST)
+            region = self.pending_region_mask.resize((size, size), LANCZOS)
             tint = Image.new("RGBA", (size, size), (255, 0, 128, 120))
             effect = Image.composite(tint, effect.convert("RGBA"), region)
 
